@@ -1,0 +1,13 @@
+version: v1.5.0
+# Snyk policy. The ignores below cover the vendored developer-only lint helpers
+# under scripts/. They read Go source paths supplied by pre-commit / CI on the
+# developer's own machine; the file paths are not untrusted external input.
+ignore:
+  go/PT:
+    - 'scripts/**':
+        reason: Dev-only lint tool; file paths come from pre-commit/CI, not untrusted input.
+        expires: 2027-12-31T00:00:00.000Z
+  go/CommandInjection/test:
+    - 'scripts/**':
+        reason: Test helper invokes the locally built checker binary with a fixed path; no untrusted input.
+        expires: 2027-12-31T00:00:00.000Z

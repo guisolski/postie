@@ -1,0 +1,26 @@
+---
+extends: default
+
+rules:
+  anchors:
+    forbid-undeclared-aliases: true
+    forbid-duplicated-anchors: true
+    forbid-unused-anchors: true
+  document-start: disable
+  line-length: disable
+  truthy:
+    allowed-values: ['true', 'false']
+    level: error
+    check-keys: false
+  octal-values:
+    level: error
+  indentation:
+    spaces: 2
+    indent-sequences: consistent
+    check-multi-line-strings: false
+  empty-lines:
+    max: 1
+    max-start: 0
+  new-lines:
+    type: unix
+  comments: disable

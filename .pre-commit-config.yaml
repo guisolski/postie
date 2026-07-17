@@ -1,0 +1,56 @@
+---
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-added-large-files
+        args: ['--maxkb=500']
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.35.1
+    hooks:
+      - id: yamllint
+        args: [--strict]
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.10
+    hooks:
+      - id: actionlint
+        args: ["-shellcheck="]
+  - repo: local
+    hooks:
+      - id: golangci-lint
+        name: golangci-lint
+        entry: scripts/golangci-lint-modules.sh
+        language: script
+        types: [go]
+        pass_filenames: false
+      - id: gofmt
+        name: gofmt
+        entry: gofmt -w
+        language: system
+        types: [go]
+      - id: go-mod-tidy
+        name: go mod tidy
+        entry: go mod tidy
+        language: system
+        types: [go]
+        pass_filenames: false
+      - id: go-test
+        name: go test
+        entry: go test ./...
+        language: system
+        types: [go]
+        pass_filenames: false
+      - id: check-decl-order
+        name: Go declaration order
+        entry: go run ./scripts/check-decl-order
+        language: system
+        types: [go]
+        exclude: ^scripts/
+      - id: check-no-inline-comments
+        name: No inline comments
+        entry: go run ./scripts/check-no-inline-comments
+        language: system
+        types: [go]
+        exclude: ^scripts/

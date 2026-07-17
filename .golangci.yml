@@ -1,0 +1,42 @@
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - govet
+    - errcheck
+    - staticcheck
+    - unused
+    - ineffassign
+    - errorlint
+    - bodyclose
+    - noctx
+    - prealloc
+    - misspell
+    - unconvert
+  settings:
+    staticcheck:
+      checks:
+        - all
+    prealloc:
+      range-loops: true
+      simple: true
+  exclusions:
+    paths:
+      - '^scripts(/|$)'
+    rules:
+      - path: '_test\.go'
+        linters:
+          - errcheck
+          - noctx
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    gofmt:
+      simplify: true
