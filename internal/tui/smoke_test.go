@@ -39,6 +39,46 @@ func TestReducerThreadsState(t *testing.T) {
 	}
 }
 
+func TestSidebarHideToggle(t *testing.T) {
+	m := New(nil, nil)
+	out, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m = out.(Model)
+
+	out, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlB})
+	m = out.(Model)
+	if !m.sbHidden {
+		t.Fatal("ctrl+b did not hide sidebar")
+	}
+	if m.zone == zoneSidebar {
+		t.Fatal("focus stayed on hidden sidebar")
+	}
+	if strings.Contains(m.View(), "Collections") {
+		t.Fatal("hidden sidebar still rendered")
+	}
+
+	m.zone = zoneResponse
+	out, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = out.(Model)
+	if m.zone == zoneSidebar {
+		t.Fatal("tab cycled onto hidden sidebar")
+	}
+	m.zone = zoneMethod
+	out, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = out.(Model)
+	if m.zone == zoneSidebar {
+		t.Fatal("shift+tab cycled onto hidden sidebar")
+	}
+
+	out, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlB})
+	m = out.(Model)
+	if m.sbHidden {
+		t.Fatal("ctrl+b did not restore sidebar")
+	}
+	if !strings.Contains(m.View(), "Collections") {
+		t.Fatal("restored sidebar not rendered")
+	}
+}
+
 func TestEditorRoundTrip(t *testing.T) {
 	ed := newReqEditor(newStyles())
 	req := model.NewRequest()

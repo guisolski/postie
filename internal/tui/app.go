@@ -42,6 +42,7 @@ type (
 
 		zone      zone
 		zoomResp  bool
+		sbHidden  bool
 		editor    reqEditor
 		sidebar   sidebar
 		response  respView
@@ -203,6 +204,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case key.Matches(msg, m.keys.NewRequest):
 		m, cmd = newRequest(m)
+		return m, cmd
+	case key.Matches(msg, m.keys.SidebarHide):
+		m.sbHidden = !m.sbHidden
+		if m.sbHidden && m.zone == zoneSidebar {
+			m.zone = zoneURL
+			m.editor, cmd = focusEditor(m.editor, m.zone)
+		}
+		m = layout(m)
 		return m, cmd
 	case key.Matches(msg, m.keys.Help) && (m.zone == zoneSidebar || m.zone == zoneResponse) && !m.response.inputActive():
 		m.help.ShowAll = !m.help.ShowAll
@@ -384,6 +393,9 @@ func (m Model) updateModal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func cycleZone(m Model, dir int) (Model, tea.Cmd) {
 	m.zone = zone((int(m.zone) + dir + zoneCount) % zoneCount)
+	if m.sbHidden && m.zone == zoneSidebar {
+		m.zone = zone((int(m.zone) + dir + zoneCount) % zoneCount)
+	}
 	if m.zoomResp {
 		m.zoomResp = false
 		m = layout(m)
@@ -564,7 +576,11 @@ func layout(m Model) Model {
 	m.help.Width = m.width
 	helpH := lipgloss.Height(m.help.View(zoneHelp(m)))
 	bodyH := max(m.height-2-helpH, 6)
-	rightW := max(m.width-sidebarWidth, 20)
+	sbW := sidebarWidth
+	if m.sbHidden {
+		sbW = 0
+	}
+	rightW := max(m.width-sbW, 20)
 	editorH := bodyH * 45 / 100
 	responseH := bodyH - editorH
 
@@ -599,13 +615,17 @@ func (m Model) View() string {
 	if m.zoomResp {
 		body = m.response.view(true)
 	} else {
-		left := m.sidebar.view(m.zone == zoneSidebar)
 		editorFocused := m.zone >= zoneMethod && m.zone <= zoneAuth
 		right := lipgloss.JoinVertical(lipgloss.Left,
 			m.editor.view(editorFocused, m.zone),
 			m.response.view(m.zone == zoneResponse),
 		)
-		body = lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+		if m.sbHidden {
+			body = right
+		} else {
+			left := m.sidebar.view(m.zone == zoneSidebar)
+			body = lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+		}
 	}
 
 	return lipgloss.JoinVertical(lipgloss.Left,

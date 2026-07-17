@@ -13,6 +13,7 @@ type (
 		NewRequest    key.Binding
 		SidebarLoad   key.Binding
 		SidebarToggle key.Binding
+		SidebarHide   key.Binding
 		SidebarDelete key.Binding
 		SidebarRename key.Binding
 		SidebarNewCol key.Binding
@@ -74,6 +75,10 @@ func defaultKeyMap() keyMap {
 		SidebarToggle: key.NewBinding(
 			key.WithKeys(" "),
 			key.WithHelp("space", "expand/collapse"),
+		),
+		SidebarHide: key.NewBinding(
+			key.WithKeys("ctrl+b"),
+			key.WithHelp("ctrl+b", "toggle collections"),
 		),
 		SidebarDelete: key.NewBinding(
 			key.WithKeys("d"),
@@ -143,7 +148,7 @@ func zoneHelp(m Model) helpKeys {
 	case zoneSidebar:
 		short = []key.Binding{
 			k.SidebarLoad, k.SidebarToggle, k.SidebarDelete, k.SidebarRename,
-			k.SidebarNewCol, k.NewRequest, k.Send, k.Help,
+			k.SidebarNewCol, k.SidebarHide, k.NewRequest, k.Send, k.Help,
 		}
 	case zoneMethod:
 		short = []key.Binding{k.MethodCycle, k.NextZone, k.Send, k.Save, k.Help}
@@ -155,7 +160,7 @@ func zoneHelp(m Model) helpKeys {
 			k.RespZoom, k.Help,
 		}
 	default:
-		short = []key.Binding{k.Send, k.Save, k.NextZone, k.ImportCurl, k.Env, k.Quit}
+		short = []key.Binding{k.Send, k.Save, k.NextZone, k.SidebarHide, k.ImportCurl, k.Env, k.Quit}
 	}
 	return helpKeys{short: short, full: k.FullHelp()}
 }
@@ -169,7 +174,7 @@ func (k keyMap) FullHelp() [][]key.Binding {
 		{k.NextZone, k.PrevZone, k.Quit},
 		{k.Send, k.Save, k.NewRequest},
 		{k.SidebarLoad, k.SidebarToggle, k.SidebarDelete},
-		{k.SidebarRename, k.SidebarNewCol},
+		{k.SidebarRename, k.SidebarNewCol, k.SidebarHide},
 		{k.RespTab, k.RespSearch, k.RespFilter},
 		{k.RespCopy, k.RespRaw, k.RespZoom},
 		{k.ImportCurl, k.Env, k.EditorType},
