@@ -3,10 +3,13 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -21,11 +24,12 @@ type (
 
 	// Model is the root Bubble Tea model coordinating every pane and modal.
 	Model struct {
-		store  *store.Store
-		client *httpclient.Client
-		keys   keyMap
-		st     styles
-		help   help.Model
+		store   *store.Store
+		client  *httpclient.Client
+		keys    keyMap
+		st      styles
+		help    help.Model
+		spinner spinner.Model
 
 		collections []*model.Collection
 		envs        []*model.Environment
@@ -37,12 +41,15 @@ type (
 		curReq  int
 
 		zone      zone
+		zoomResp  bool
 		editor    reqEditor
 		sidebar   sidebar
 		response  respView
 		modal     modalKind
 		curlModal curlModal
 		envModal  envModal
+		confirm   confirmModal
+		prompt    promptModal
 
 		width  int
 		height int
@@ -60,25 +67,25 @@ const (
 	zoneAuth
 	zoneResponse
 
+	zoneCount = int(zoneResponse) + 1
+
 	sidebarWidth = 34
 	sendTimeout  = 60 * time.Second
 )
 
-var zoneOrder = []zone{
-	zoneSidebar, zoneMethod, zoneURL,
-	zoneParams, zoneHeaders, zoneBody, zoneAuth,
-	zoneResponse,
-}
-
 // New builds the root model backed by the given store and HTTP client.
 func New(s *store.Store, client *httpclient.Client) Model {
 	st := newStyles()
-	return Model{
+	sp := spinner.New()
+	sp.Spinner = spinner.Dot
+	sp.Style = lipgloss.NewStyle().Foreground(colorAccent)
+	m := Model{
 		store:     s,
 		client:    client,
 		keys:      defaultKeyMap(),
 		st:        st,
-		help:      help.New(),
+		help:      newHelpModel(),
+		spinner:   sp,
 		activeEnv: -1,
 		current:   model.NewRequest(),
 		curCol:    -1,
@@ -87,14 +94,16 @@ func New(s *store.Store, client *httpclient.Client) Model {
 		editor:    newReqEditor(st),
 		sidebar:   newSidebar(st),
 		response:  newRespView(st),
-		status:    "Welcome to postie · F1 help · F2 import curl",
+		status:    "Welcome to postie · ? help · ctrl+r send",
 	}
+	m.editor = loadEditor(m.editor, m.current)
+	m.editor, _ = focusEditor(m.editor, m.zone)
+	return m
 }
 
-// Init loads persisted data and starts the editor focus.
+// Init loads persisted data and starts the input cursor blink.
 func (m Model) Init() tea.Cmd {
-	m.editor.load(m.current)
-	return tea.Batch(m.loadDataCmd(), m.editor.focus(m.zone))
+	return tea.Batch(m.loadDataCmd(), textinput.Blink)
 }
 
 func (m Model) loadDataCmd() tea.Cmd {
@@ -117,27 +126,29 @@ func (m Model) loadDataCmd() tea.Cmd {
 
 // Update is the central event handler.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.layout()
+		m = layout(m)
 		return m, nil
 
 	case dataLoadedMsg:
 		m.collections = msg.collections
 		m.envs = msg.envs
 		m.history = msg.history
-		m.sidebar.setCollections(m.collections)
+		m.sidebar = setCollections(m.sidebar, m.collections)
 		return m, nil
 
 	case responseMsg:
-		m.response.setResponse(msg.resp)
+		m.response = setResponse(m.response, msg.resp)
 		m.status = "done"
-		return m, m.recordHistoryCmd(msg.resp)
+		m, cmd = recordHistoryCmd(m, msg.resp)
+		return m, cmd
 
 	case errMsg:
-		m.response.setError(msg.err)
+		m.response = setError(m.response, msg.err)
 		m.status = "error: " + msg.err.Error()
 		return m, nil
 
@@ -145,11 +156,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status = msg.text
 		return m, nil
 
+	case spinner.TickMsg:
+		if !m.response.sending {
+			return m, nil
+		}
+		m.spinner, cmd = m.spinner.Update(msg)
+		m.response = setSpinner(m.response, m.spinner.View())
+		return m, cmd
+
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
 
-	return m, m.routeToFocused(msg)
+	m, cmd = routeToFocused(m, msg)
+	return m, cmd
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -157,17 +177,22 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateModal(msg)
 	}
 
+	var cmd tea.Cmd
 	switch {
 	case key.Matches(msg, m.keys.Quit):
 		return m, tea.Quit
 	case key.Matches(msg, m.keys.NextZone):
-		return m, m.cycleZone(1)
+		m, cmd = cycleZone(m, 1)
+		return m, cmd
 	case key.Matches(msg, m.keys.PrevZone):
-		return m, m.cycleZone(-1)
+		m, cmd = cycleZone(m, -1)
+		return m, cmd
 	case key.Matches(msg, m.keys.Send):
-		return m, m.send()
+		m, cmd = send(m)
+		return m, cmd
 	case key.Matches(msg, m.keys.Save):
-		return m, m.saveCurrent()
+		m, cmd = saveCurrent(m)
+		return m, cmd
 	case key.Matches(msg, m.keys.ImportCurl):
 		m.modal = modalCurl
 		m.curlModal = newCurlModal(m.st)
@@ -177,52 +202,136 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.envModal = newEnvModal(m.st, m.envs, m.activeEnv)
 		return m, nil
 	case key.Matches(msg, m.keys.NewRequest):
-		return m, m.newRequest()
-	case key.Matches(msg, m.keys.Help):
+		m, cmd = newRequest(m)
+		return m, cmd
+	case key.Matches(msg, m.keys.Help) && (m.zone == zoneSidebar || m.zone == zoneResponse) && !m.response.inputActive():
 		m.help.ShowAll = !m.help.ShowAll
-		m.layout()
+		m = layout(m)
 		return m, nil
 	}
 
-	if m.zone == zoneSidebar && msg.String() == "enter" {
-		return m, m.loadSelected()
+	if m.zone == zoneSidebar {
+		if m2, cmd2, handled := sidebarKey(m, msg); handled {
+			return m2, cmd2
+		}
+	}
+	if m.zone == zoneResponse {
+		if m2, cmd2, handled := responseKey(m, msg); handled {
+			return m2, cmd2
+		}
 	}
 
-	return m, m.routeToFocused(msg)
+	m, cmd = routeToFocused(m, msg)
+	return m, cmd
 }
 
-func (m Model) routeToFocused(msg tea.Msg) tea.Cmd {
+func sidebarKey(m Model, msg tea.KeyMsg) (Model, tea.Cmd, bool) {
+	switch msg.String() {
+	case "enter":
+		row, ok := m.sidebar.selected()
+		if !ok {
+			return m, nil, true
+		}
+		if row.kind == rowCollection {
+			m.sidebar = toggleSelected(m.sidebar)
+			return m, nil, true
+		}
+		m2, cmd := loadSelected(m)
+		return m2, cmd, true
+	case "d":
+		row, ok := m.sidebar.selected()
+		if !ok {
+			return m, nil, true
+		}
+		if row.kind != rowRequest {
+			m.status = "select a request to delete"
+			return m, nil, true
+		}
+		m.modal = modalConfirm
+		m.confirm = newConfirmModal(m.st, row)
+		return m, nil, true
+	case "r":
+		row, ok := m.sidebar.selected()
+		if !ok || row.kind != rowRequest {
+			m.status = "select a request to rename"
+			return m, nil, true
+		}
+		var cmd tea.Cmd
+		m.modal = modalPrompt
+		m.prompt, cmd = newPromptModal(m.st, promptRename, row)
+		return m, cmd, true
+	case "c":
+		var cmd tea.Cmd
+		m.modal = modalPrompt
+		m.prompt, cmd = newPromptModal(m.st, promptNewCollection, sidebarRow{})
+		return m, cmd, true
+	}
+	return m, nil, false
+}
+
+func responseKey(m Model, msg tea.KeyMsg) (Model, tea.Cmd, bool) {
+	if m.response.inputActive() {
+		return m, nil, false
+	}
+	switch msg.String() {
+	case "z":
+		m.zoomResp = !m.zoomResp
+		m = layout(m)
+		return m, nil, true
+	case "esc":
+		if m.zoomResp {
+			m.zoomResp = false
+			m = layout(m)
+			return m, nil, true
+		}
+	}
+	return m, nil, false
+}
+
+func routeToFocused(m Model, msg tea.Msg) (Model, tea.Cmd) {
+	var cmd tea.Cmd
 	switch m.zone {
 	case zoneSidebar:
-		return m.sidebar.update(msg)
+		m.sidebar, cmd = updateSidebar(m.sidebar, msg)
 	case zoneResponse:
-		return m.response.update(msg)
+		m.response, cmd = updateResp(m.response, msg)
 	default:
-		return m.editor.update(msg, m.zone)
+		m.editor, cmd = updateEditor(m.editor, msg, m.zone)
 	}
+	return m, cmd
 }
 
 func (m Model) updateModal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.modal {
 	case modalCurl:
-		cmd, req, done := m.curlModal.update(msg)
+		var (
+			cmd  tea.Cmd
+			req  *model.Request
+			done bool
+		)
+		m.curlModal, cmd, req, done = updateCurlModal(m.curlModal, msg)
 		if done {
 			m.modal = modalNone
 			if req != nil {
 				m.current = req
 				m.curCol, m.curReq = -1, -1
-				m.editor.load(req)
+				m.editor = loadEditor(m.editor, req)
 				m.status = "imported curl → " + req.Method + " " + req.URL
-				return m, m.editor.focus(m.zone)
+				m.editor, cmd = focusEditor(m.editor, m.zone)
+				return m, cmd
 			}
 		}
 		return m, cmd
 
 	case modalEnv:
-		cmd, action := m.envModal.update(msg)
+		var (
+			cmd    tea.Cmd
+			action envAction
+		)
+		m.envModal, cmd, action = updateEnvModal(m.envModal, msg)
 		if action.changed {
 			m.envs = m.envModal.envs
-			cmd = tea.Batch(cmd, m.saveEnvsCmd())
+			cmd = tea.Batch(cmd, saveEnvsCmd(m))
 		}
 		if action.activateSet {
 			m.activeEnv = action.activeIdx
@@ -232,55 +341,95 @@ func (m Model) updateModal(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.modal = modalNone
 		}
 		return m, cmd
+
+	case modalConfirm:
+		var accepted, done bool
+		m.confirm, accepted, done = updateConfirmModal(m.confirm, msg)
+		if !done {
+			return m, nil
+		}
+		m.modal = modalNone
+		if !accepted {
+			return m, nil
+		}
+		return applyDeleteRequest(m, m.confirm.colIdx, m.confirm.reqIdx)
+
+	case modalPrompt:
+		var (
+			cmd   tea.Cmd
+			value string
+			done  bool
+		)
+		m.prompt, cmd, value, done = updatePromptModal(m.prompt, msg)
+		if !done {
+			return m, cmd
+		}
+		if value == "" {
+			m.modal = modalNone
+			return m, nil
+		}
+		if m.prompt.kind == promptRename {
+			m.modal = modalNone
+			return applyRenameRequest(m, m.prompt.colIdx, m.prompt.reqIdx, value)
+		}
+		if hasCollection(m.collections, value) {
+			m.prompt.errMsg = "collection already exists"
+			return m, nil
+		}
+		m.modal = modalNone
+		return applyNewCollection(m, value)
 	}
 	return m, nil
 }
 
-func (m *Model) cycleZone(dir int) tea.Cmd {
-	idx := 0
-	for i, z := range zoneOrder {
-		if z == m.zone {
-			idx = i
-			break
-		}
+func cycleZone(m Model, dir int) (Model, tea.Cmd) {
+	m.zone = zone((int(m.zone) + dir + zoneCount) % zoneCount)
+	if m.zoomResp {
+		m.zoomResp = false
+		m = layout(m)
 	}
-	m.zone = zoneOrder[(idx+dir+len(zoneOrder))%len(zoneOrder)]
-	return m.editor.focus(m.zone)
+	var cmd tea.Cmd
+	m.editor, cmd = focusEditor(m.editor, m.zone)
+	return m, cmd
 }
 
-func (m *Model) loadSelected() tea.Cmd {
+func loadSelected(m Model) (Model, tea.Cmd) {
 	it, ok := m.sidebar.selected()
 	if !ok {
-		return nil
+		return m, nil
 	}
 	m.current = it.request
 	m.curCol = it.colIdx
 	m.curReq = it.reqIdx
-	m.editor.load(it.request)
+	m.editor = loadEditor(m.editor, it.request)
 	m.zone = zoneURL
 	m.status = "loaded " + it.request.Name
-	return m.editor.focus(m.zone)
+	var cmd tea.Cmd
+	m.editor, cmd = focusEditor(m.editor, m.zone)
+	return m, cmd
 }
 
-func (m *Model) newRequest() tea.Cmd {
+func newRequest(m Model) (Model, tea.Cmd) {
 	m.current = model.NewRequest()
 	m.curCol, m.curReq = -1, -1
-	m.editor.load(m.current)
+	m.editor = loadEditor(m.editor, m.current)
 	m.zone = zoneURL
 	m.status = "new request"
-	return m.editor.focus(m.zone)
+	var cmd tea.Cmd
+	m.editor, cmd = focusEditor(m.editor, m.zone)
+	return m, cmd
 }
 
-func (m *Model) send() tea.Cmd {
+func send(m Model) (Model, tea.Cmd) {
 	req := m.editor.toRequest(m.current.Name)
 	m.current = req
-	resolved := m.resolve(req)
+	resolved := resolve(m, req)
 	m.response.sending = true
-	m.response.refresh()
+	m.response = setSpinner(m.response, m.spinner.View())
 	m.status = "sending " + resolved.Method + " " + resolved.URL
 
 	client := m.client
-	return func() tea.Msg {
+	sendCmd := func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
 		defer cancel()
 		resp, err := client.Send(ctx, resolved)
@@ -289,9 +438,14 @@ func (m *Model) send() tea.Cmd {
 		}
 		return responseMsg{resp: resp}
 	}
+
+	m.zone = zoneResponse
+	var focusCmd tea.Cmd
+	m.editor, focusCmd = focusEditor(m.editor, zoneResponse)
+	return m, tea.Batch(m.spinner.Tick, sendCmd, focusCmd)
 }
 
-func (m *Model) resolve(req *model.Request) *model.Request {
+func resolve(m Model, req *model.Request) *model.Request {
 	var colVars map[string]string
 	if m.curCol >= 0 && m.curCol < len(m.collections) {
 		colVars = m.collections[m.curCol].Vars
@@ -329,22 +483,23 @@ func resolveAuth(scope vars.Scope, a model.Auth) model.Auth {
 	return a
 }
 
-func (m *Model) saveCurrent() tea.Cmd {
+func saveCurrent(m Model) (Model, tea.Cmd) {
 	req := m.editor.toRequest(m.current.Name)
 	m.current = req
 
-	col := m.targetCollection()
+	var col *model.Collection
+	m, col = targetCollection(m)
 	if m.curReq >= 0 && m.curReq < len(col.Requests) {
 		col.Requests[m.curReq] = req
 	} else {
 		col.Requests = append(col.Requests, req)
 		m.curReq = len(col.Requests) - 1
 	}
-	m.sidebar.setCollections(m.collections)
+	m.sidebar = setCollections(m.sidebar, m.collections)
 
 	colName := col.Name
 	s := m.store
-	return func() tea.Msg {
+	return m, func() tea.Msg {
 		if err := s.SaveCollection(col); err != nil {
 			return errMsg{err}
 		}
@@ -352,23 +507,23 @@ func (m *Model) saveCurrent() tea.Cmd {
 	}
 }
 
-func (m *Model) targetCollection() *model.Collection {
+func targetCollection(m Model) (Model, *model.Collection) {
 	if m.curCol >= 0 && m.curCol < len(m.collections) {
-		return m.collections[m.curCol]
+		return m, m.collections[m.curCol]
 	}
 	for i, c := range m.collections {
 		if c.Name == "Default" {
 			m.curCol = i
-			return c
+			return m, c
 		}
 	}
 	col := model.NewCollection("Default")
 	m.collections = append(m.collections, col)
 	m.curCol = len(m.collections) - 1
-	return col
+	return m, col
 }
 
-func (m *Model) recordHistoryCmd(resp *model.Response) tea.Cmd {
+func recordHistoryCmd(m Model, resp *model.Response) (Model, tea.Cmd) {
 	entry := &model.HistoryEntry{
 		When:       time.Now(),
 		Method:     m.current.Method,
@@ -379,7 +534,7 @@ func (m *Model) recordHistoryCmd(resp *model.Response) tea.Cmd {
 	}
 	m.history = append([]*model.HistoryEntry{entry}, m.history...)
 	s := m.store
-	return func() tea.Msg {
+	return m, func() tea.Msg {
 		if err := s.AppendHistory(entry); err != nil {
 			return errMsg{err}
 		}
@@ -387,7 +542,7 @@ func (m *Model) recordHistoryCmd(resp *model.Response) tea.Cmd {
 	}
 }
 
-func (m *Model) saveEnvsCmd() tea.Cmd {
+func saveEnvsCmd(m Model) tea.Cmd {
 	envs := m.envs
 	s := m.store
 	return func() tea.Msg {
@@ -398,28 +553,29 @@ func (m *Model) saveEnvsCmd() tea.Cmd {
 	}
 }
 
-func (m *Model) activeEnvName() string {
+func (m Model) activeEnvName() string {
 	if m.activeEnv < 0 || m.activeEnv >= len(m.envs) {
 		return "None"
 	}
 	return m.envs[m.activeEnv].Name
 }
 
-func (m *Model) layout() {
-	bodyH := m.height - 2
-	if bodyH < 6 {
-		bodyH = 6
-	}
-	rightW := m.width - sidebarWidth
-	if rightW < 20 {
-		rightW = 20
-	}
-	editorH := bodyH * 55 / 100
+func layout(m Model) Model {
+	m.help.Width = m.width
+	helpH := lipgloss.Height(m.help.View(zoneHelp(m)))
+	bodyH := max(m.height-2-helpH, 6)
+	rightW := max(m.width-sidebarWidth, 20)
+	editorH := bodyH * 45 / 100
 	responseH := bodyH - editorH
 
-	m.sidebar.setSize(sidebarWidth, bodyH)
-	m.editor.setSize(rightW-2, editorH-2)
-	m.response.setSize(rightW-2, responseH-2)
+	m.sidebar = resizeSidebar(m.sidebar, sidebarWidth, bodyH)
+	m.editor = resizeEditor(m.editor, rightW-2, editorH-2)
+	if m.zoomResp {
+		m.response = resizeResp(m.response, m.width-2, bodyH-2)
+	} else {
+		m.response = resizeResp(m.response, rightW-2, responseH-2)
+	}
+	return m
 }
 
 // View renders the full interface.
@@ -433,26 +589,49 @@ func (m Model) View() string {
 		return m.curlModal.view(m.width, m.height)
 	case modalEnv:
 		return m.envModal.view(m.width, m.height)
+	case modalConfirm:
+		return m.confirm.view(m.width, m.height)
+	case modalPrompt:
+		return m.prompt.view(m.width, m.height)
 	}
 
-	left := m.sidebar.view(m.zone == zoneSidebar)
-	editorFocused := m.zone >= zoneMethod && m.zone <= zoneAuth
-	right := lipgloss.JoinVertical(lipgloss.Left,
-		m.editor.view(editorFocused, m.zone),
-		m.response.view(m.zone == zoneResponse),
-	)
-	body := lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	var body string
+	if m.zoomResp {
+		body = m.response.view(true)
+	} else {
+		left := m.sidebar.view(m.zone == zoneSidebar)
+		editorFocused := m.zone >= zoneMethod && m.zone <= zoneAuth
+		right := lipgloss.JoinVertical(lipgloss.Left,
+			m.editor.view(editorFocused, m.zone),
+			m.response.view(m.zone == zoneResponse),
+		)
+		body = lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	}
 
 	return lipgloss.JoinVertical(lipgloss.Left,
+		m.header(),
 		body,
 		m.statusBar(),
-		m.help.View(m.keys),
+		m.help.View(zoneHelp(m)),
 	)
 }
 
+func (m Model) header() string {
+	title := m.st.title.Render("postie")
+	method := lipgloss.NewStyle().Bold(true).
+		Foreground(methodColor(m.editor.method)).Render(m.editor.method)
+	name := m.current.Name
+	if name == "" {
+		name = "untitled"
+	}
+	left := fmt.Sprintf(" %s  %s %s", title, method, m.st.dim.Render(name))
+	right := m.st.dim.Render("env:") + m.st.title.Render(m.activeEnvName()) + " "
+
+	gap := max(m.width-lipgloss.Width(left)-lipgloss.Width(right), 1)
+	return left + strings.Repeat(" ", gap) + right
+}
+
 func (m Model) statusBar() string {
-	env := m.st.title.Render("env:" + m.activeEnvName())
-	return m.st.statusBar.Width(m.width).Render(
-		fmt.Sprintf("%s  %s", env, m.status),
-	)
+	bar := fmt.Sprintf(" env: %s   %s", m.activeEnvName(), m.status)
+	return m.st.statusBar.Width(m.width).Render(bar)
 }

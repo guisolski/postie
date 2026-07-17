@@ -1,8 +1,11 @@
 package model
 
 type (
-	BodyType       string
-	AuthType       string
+	// BodyType identifies how a request body is encoded.
+	BodyType string
+	// AuthType identifies which authentication helper a request uses.
+	AuthType string
+	// APIKeyLocation identifies where an API key is placed on the request.
 	APIKeyLocation string
 
 	// KeyValue is a generic enabled name/value pair used for headers and params.
@@ -47,6 +50,7 @@ type (
 	}
 )
 
+// Enumerated body, auth, and API-key-location values.
 const (
 	BodyNone BodyType = "none"
 	BodyRaw  BodyType = "raw"

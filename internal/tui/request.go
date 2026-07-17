@@ -41,17 +41,17 @@ const (
 	tabAuth
 )
 
-var (
-	methods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+func methods() []string {
+	return []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+}
 
-	bodyTypes = []model.BodyType{
-		model.BodyNone, model.BodyJSON, model.BodyRaw, model.BodyForm,
-	}
+func bodyTypes() []model.BodyType {
+	return []model.BodyType{model.BodyNone, model.BodyJSON, model.BodyRaw, model.BodyForm}
+}
 
-	authTypes = []model.AuthType{
-		model.AuthNone, model.AuthBearer, model.AuthBasic, model.AuthAPIKey,
-	}
-)
+func authTypes() []model.AuthType {
+	return []model.AuthType{model.AuthNone, model.AuthBearer, model.AuthBasic, model.AuthAPIKey}
+}
 
 func newReqEditor(st styles) reqEditor {
 	url := textinput.New()
@@ -80,142 +80,141 @@ func newArea(placeholder string) textarea.Model {
 	return a
 }
 
-func (m *reqEditor) load(r *model.Request) {
-	m.method = r.Method
-	m.url.SetValue(r.URL)
-	m.params.SetValue(kvToLines(r.Params, "="))
-	m.headers.SetValue(kvToLines(r.Headers, ": "))
-	m.bodyType = r.Body.Type
-	m.body.SetValue(bodyToText(r.Body))
-	m.authType = r.Auth.Type
-	m.auth.SetValue(authToText(r.Auth))
+func loadEditor(ed reqEditor, r *model.Request) reqEditor {
+	ed.method = r.Method
+	ed.url.SetValue(r.URL)
+	ed.params.SetValue(kvToLines(r.Params, "="))
+	ed.headers.SetValue(kvToLines(r.Headers, ": "))
+	ed.bodyType = r.Body.Type
+	ed.body.SetValue(bodyToText(r.Body))
+	ed.authType = r.Auth.Type
+	ed.auth.SetValue(authToText(r.Auth))
+	return ed
 }
 
-func (m *reqEditor) toRequest(name string) *model.Request {
+func (ed reqEditor) toRequest(name string) *model.Request {
 	r := model.NewRequest()
 	r.Name = name
-	r.Method = m.method
-	r.URL = strings.TrimSpace(m.url.Value())
-	r.Params = linesToKV(m.params.Value(), "=")
-	r.Headers = linesToKV(m.headers.Value(), ":")
-	r.Body = textToBody(m.bodyType, m.body.Value())
-	r.Auth = textToAuth(m.authType, m.auth.Value())
+	r.Method = ed.method
+	r.URL = strings.TrimSpace(ed.url.Value())
+	r.Params = linesToKV(ed.params.Value(), "=")
+	r.Headers = linesToKV(ed.headers.Value(), ":")
+	r.Body = textToBody(ed.bodyType, ed.body.Value())
+	r.Auth = textToAuth(ed.authType, ed.auth.Value())
 	return r
 }
 
-func (m *reqEditor) setSize(w, h int) {
-	m.width = w
-	m.height = h
-	m.url.Width = w - 12
-	areaH := h - 6
-	if areaH < 3 {
-		areaH = 3
-	}
-	for _, a := range []*textarea.Model{&m.params, &m.headers, &m.body, &m.auth} {
+func resizeEditor(ed reqEditor, w, h int) reqEditor {
+	ed.width = w
+	ed.height = h
+	ed.url.Width = w - 12
+	areaH := max(h-6, 3)
+	for _, a := range []*textarea.Model{&ed.params, &ed.headers, &ed.body, &ed.auth} {
 		a.SetWidth(w - 2)
 		a.SetHeight(areaH)
 	}
+	return ed
 }
 
-func (m *reqEditor) focus(zone zone) tea.Cmd {
-	m.url.Blur()
-	m.params.Blur()
-	m.headers.Blur()
-	m.body.Blur()
-	m.auth.Blur()
+func focusEditor(ed reqEditor, z zone) (reqEditor, tea.Cmd) {
+	ed.url.Blur()
+	ed.params.Blur()
+	ed.headers.Blur()
+	ed.body.Blur()
+	ed.auth.Blur()
 
-	switch zone {
+	switch z {
 	case zoneURL:
-		return m.url.Focus()
+		return ed, ed.url.Focus()
 	case zoneParams:
-		m.tab = tabParams
-		return m.params.Focus()
+		ed.tab = tabParams
+		return ed, ed.params.Focus()
 	case zoneHeaders:
-		m.tab = tabHeaders
-		return m.headers.Focus()
+		ed.tab = tabHeaders
+		return ed, ed.headers.Focus()
 	case zoneBody:
-		m.tab = tabBody
-		return m.body.Focus()
+		ed.tab = tabBody
+		return ed, ed.body.Focus()
 	case zoneAuth:
-		m.tab = tabAuth
-		return m.auth.Focus()
+		ed.tab = tabAuth
+		return ed, ed.auth.Focus()
 	}
-	return nil
+	return ed, nil
 }
 
-func (m *reqEditor) update(msg tea.Msg, zone zone) tea.Cmd {
+func updateEditor(ed reqEditor, msg tea.Msg, z zone) (reqEditor, tea.Cmd) {
 	if km, ok := msg.(tea.KeyMsg); ok {
-		switch zone {
+		switch z {
 		case zoneMethod:
 			switch km.String() {
 			case "up", "k", "shift+up":
-				m.method = cycle(methods, m.method, -1)
+				ed.method = cycle(methods(), ed.method, -1)
 			case "down", "j", "space", "shift+down":
-				m.method = cycle(methods, m.method, 1)
+				ed.method = cycle(methods(), ed.method, 1)
 			}
-			return nil
+			return ed, nil
 		case zoneBody:
 			if km.String() == "ctrl+t" {
-				m.bodyType = cycleBody(m.bodyType)
-				return nil
+				ed.bodyType = cycleBody(ed.bodyType)
+				return ed, nil
 			}
 		case zoneAuth:
 			if km.String() == "ctrl+t" {
-				m.authType = cycleAuth(m.authType)
-				m.auth.SetValue(authTemplate(m.authType))
-				return nil
+				ed.authType = cycleAuth(ed.authType)
+				ed.auth.SetValue(authTemplate(ed.authType))
+				return ed, nil
 			}
 		}
 	}
 
 	var cmd tea.Cmd
-	switch zone {
+	switch z {
 	case zoneURL:
-		m.url, cmd = m.url.Update(msg)
+		ed.url, cmd = ed.url.Update(msg)
 	case zoneParams:
-		m.params, cmd = m.params.Update(msg)
+		ed.params, cmd = ed.params.Update(msg)
 	case zoneHeaders:
-		m.headers, cmd = m.headers.Update(msg)
+		ed.headers, cmd = ed.headers.Update(msg)
 	case zoneBody:
-		m.body, cmd = m.body.Update(msg)
+		ed.body, cmd = ed.body.Update(msg)
 	case zoneAuth:
-		m.auth, cmd = m.auth.Update(msg)
+		ed.auth, cmd = ed.auth.Update(msg)
 	}
-	return cmd
+	return ed, cmd
 }
 
-func (m *reqEditor) view(focused bool, activeZone zone) string {
-	methodBox := m.st.method.Render(m.method)
+func (ed reqEditor) view(focused bool, activeZone zone) string {
+	methodBox := ed.st.method.Background(methodColor(ed.method)).Render(ed.method)
 	if activeZone == zoneMethod {
-		methodBox = m.st.selected.Padding(0, 1).Render("▸ " + m.method)
+		methodBox = ed.st.selected.Padding(0, 1).Render("▸ " + ed.method)
 	}
-	urlBox := m.url.View()
+	urlBox := ed.url.View()
 	top := lipgloss.JoinHorizontal(lipgloss.Top, methodBox, " ", urlBox)
 
-	tabs := m.renderTabs(activeZone)
+	tabs := ed.renderTabs()
 
 	var editor string
-	switch m.tab {
+	switch ed.tab {
 	case tabParams:
-		editor = m.params.View()
+		editor = ed.params.View()
 	case tabHeaders:
-		editor = m.headers.View()
+		editor = ed.headers.View()
 	case tabBody:
-		editor = m.bodyHeader() + "\n" + m.body.View()
+		editor = ed.bodyHeader() + "\n" + ed.body.View()
 	case tabAuth:
-		editor = m.authHeader() + "\n" + m.auth.View()
+		editor = ed.authHeader() + "\n" + ed.auth.View()
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, top, "", tabs, editor)
 
-	pane := m.st.paneBlurred
+	pane := ed.st.paneBlurred
 	if focused {
-		pane = m.st.paneFocused
+		pane = ed.st.paneFocused
 	}
-	return pane.Width(m.width).Height(m.height).Render(content)
+	return pane.Width(ed.width).Height(ed.height).Render(content)
 }
 
-func (m *reqEditor) renderTabs(activeZone zone) string {
+func (ed reqEditor) renderTabs() string {
 	labels := []struct {
 		tab  editorTab
 		zone zone
@@ -226,23 +225,23 @@ func (m *reqEditor) renderTabs(activeZone zone) string {
 		{tabBody, zoneBody, "Body"},
 		{tabAuth, zoneAuth, "Auth"},
 	}
-	var parts []string
+	parts := make([]string, 0, len(labels))
 	for _, l := range labels {
-		if l.tab == m.tab {
-			parts = append(parts, m.st.tabActive.Render(l.text))
+		if l.tab == ed.tab {
+			parts = append(parts, ed.st.tabActive.Render(l.text))
 		} else {
-			parts = append(parts, m.st.tabInactive.Render(l.text))
+			parts = append(parts, ed.st.tabInactive.Render(l.text))
 		}
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, parts...)
 }
 
-func (m *reqEditor) bodyHeader() string {
-	return m.st.dim.Render(fmt.Sprintf("type: %s  (ctrl+t to change)", m.bodyType))
+func (ed reqEditor) bodyHeader() string {
+	return ed.st.dim.Render(fmt.Sprintf("type: %s  (ctrl+t to change)", ed.bodyType))
 }
 
-func (m *reqEditor) authHeader() string {
-	return m.st.dim.Render(fmt.Sprintf("type: %s  (ctrl+t to change)", m.authType))
+func (ed reqEditor) authHeader() string {
+	return ed.st.dim.Render(fmt.Sprintf("type: %s  (ctrl+t to change)", ed.authType))
 }
 
 func cycle(items []string, current string, dir int) string {
@@ -258,19 +257,21 @@ func cycle(items []string, current string, dir int) string {
 }
 
 func cycleBody(current model.BodyType) model.BodyType {
-	for i, b := range bodyTypes {
+	types := bodyTypes()
+	for i, b := range types {
 		if b == current {
-			return bodyTypes[(i+1)%len(bodyTypes)]
+			return types[(i+1)%len(types)]
 		}
 	}
-	return bodyTypes[0]
+	return types[0]
 }
 
 func cycleAuth(current model.AuthType) model.AuthType {
-	for i, a := range authTypes {
+	types := authTypes()
+	for i, a := range types {
 		if a == current {
-			return authTypes[(i+1)%len(authTypes)]
+			return types[(i+1)%len(types)]
 		}
 	}
-	return authTypes[0]
+	return types[0]
 }

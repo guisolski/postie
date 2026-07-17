@@ -9,6 +9,9 @@ linters:
     - govet
     - errcheck
     - staticcheck
+    - revive
+    - gochecknoglobals
+    - gochecknoinits
     - unused
     - ineffassign
     - errorlint
@@ -24,6 +27,32 @@ linters:
     prealloc:
       range-loops: true
       simple: true
+    revive:
+      enable-all-rules: false
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: var-declaration
+        - name: var-naming
   exclusions:
     paths:
       - '^scripts(/|$)'
@@ -32,6 +61,9 @@ linters:
         linters:
           - errcheck
           - noctx
+          - gochecknoglobals
+      - path: '_test\.go'
+        text: 'unused-parameter'
 
 formatters:
   enable:

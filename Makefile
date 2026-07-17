@@ -1,8 +1,9 @@
 BINARY := bin/postie
+PREFIX ?= $(shell test -d /usr/local/bin && echo /usr/local || echo /opt/homebrew)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build run test vet fmt lint tidy checks precommit install-hooks clean
+.PHONY: help build run test vet fmt lint tidy checks precommit install install-hooks uninstall clean
 
 help: ## Show this help
 	@echo "postie — Postman TUI. Available targets:"
@@ -15,6 +16,12 @@ build: ## Build the postie binary into ./bin
 
 run: build ## Build and run postie
 	./$(BINARY)
+
+install: build ## Install to $(PREFIX)/bin (auto-picks /opt/homebrew when /usr/local/bin is absent)
+	install -m 0755 $(BINARY) $(PREFIX)/bin/postie
+
+uninstall: ## Remove the installed binary from $(PREFIX)/bin
+	rm -f $(PREFIX)/bin/postie
 
 test: ## Run the test suite
 	go test ./...

@@ -8,12 +8,13 @@ import (
 	"github.com/gsolski/postie/internal/model"
 )
 
-var tmplRe = regexp.MustCompile(`\{\{\s*([\w.-]+)\s*\}\}`)
+const tmplPattern = `\{\{\s*([\w.-]+)\s*\}\}`
 
 // Scope is a resolved, flattened variable lookup. Build it with NewScope so the
 // environment correctly overrides collection variables.
 type Scope struct {
 	vars map[string]string
+	re   *regexp.Regexp
 }
 
 // NewScope merges collection variables with an environment, with the
@@ -24,7 +25,7 @@ func NewScope(collection map[string]string, env *model.Environment) Scope {
 	if env != nil {
 		maps.Copy(merged, env.Vars)
 	}
-	return Scope{vars: merged}
+	return Scope{vars: merged, re: regexp.MustCompile(tmplPattern)}
 }
 
 // Expand replaces every {{name}} occurrence with its value. Unknown variables
@@ -33,8 +34,8 @@ func (s Scope) Expand(in string) string {
 	if in == "" || !strings.Contains(in, "{{") {
 		return in
 	}
-	return tmplRe.ReplaceAllStringFunc(in, func(match string) string {
-		name := tmplRe.FindStringSubmatch(match)[1]
+	return s.re.ReplaceAllStringFunc(in, func(match string) string {
+		name := s.re.FindStringSubmatch(match)[1]
 		if v, ok := s.vars[name]; ok {
 			return v
 		}
@@ -62,7 +63,7 @@ func (s Scope) ExpandKeyValues(in []model.KeyValue) []model.KeyValue {
 // Names returns the variable names referenced by the input, useful for
 // highlighting unresolved templates.
 func Names(in string) []string {
-	matches := tmplRe.FindAllStringSubmatch(in, -1)
+	matches := regexp.MustCompile(tmplPattern).FindAllStringSubmatch(in, -1)
 	names := make([]string, 0, len(matches))
 	for _, m := range matches {
 		names = append(names, m[1])

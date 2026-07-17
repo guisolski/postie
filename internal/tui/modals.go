@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -17,9 +18,10 @@ type (
 	modalKind int
 
 	curlModal struct {
-		st   styles
-		area textarea.Model
-		err  error
+		st       styles
+		area     textarea.Model
+		err      error
+		fromClip bool
 	}
 
 	envAction struct {
@@ -45,6 +47,8 @@ const (
 	modalNone modalKind = iota
 	modalCurl
 	modalEnv
+	modalConfirm
+	modalPrompt
 )
 
 func newCurlModal(st styles) curlModal {
@@ -54,36 +58,59 @@ func newCurlModal(st styles) curlModal {
 	a.SetWidth(70)
 	a.SetHeight(8)
 	a.Focus()
-	return curlModal{st: st, area: a}
+	cm := curlModal{st: st, area: a}
+	if text := clipboardCurl(); text != "" {
+		cm.area.SetValue(text)
+		cm.fromClip = true
+	}
+	return cm
 }
 
-func (m *curlModal) update(msg tea.Msg) (tea.Cmd, *model.Request, bool) {
+// clipboardCurl returns the system clipboard contents when they look like a
+// curl command, so the import modal can prefill itself and the user only has
+// to confirm with Ctrl+S.
+func clipboardCurl() string {
+	text, err := clipboard.ReadAll()
+	if err != nil {
+		return ""
+	}
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "curl ") {
+		return ""
+	}
+	return text
+}
+
+func updateCurlModal(cm curlModal, msg tea.Msg) (curlModal, tea.Cmd, *model.Request, bool) {
 	if km, ok := msg.(tea.KeyMsg); ok {
 		switch km.String() {
 		case "esc":
-			return nil, nil, true
+			return cm, nil, nil, true
 		case "ctrl+s":
-			req, err := curl.Parse(m.area.Value())
+			req, err := curl.Parse(cm.area.Value())
 			if err != nil {
-				m.err = err
-				return nil, nil, false
+				cm.err = err
+				return cm, nil, nil, false
 			}
-			return nil, req, true
+			return cm, nil, req, true
 		}
 	}
 	var cmd tea.Cmd
-	m.area, cmd = m.area.Update(msg)
-	return cmd, nil, false
+	cm.area, cmd = cm.area.Update(msg)
+	return cm, cmd, nil, false
 }
 
-func (m *curlModal) view(width, height int) string {
-	title := m.st.title.Render("Import from curl")
-	hint := m.st.dim.Render("Ctrl+S import · Esc cancel")
-	body := []string{title, "", m.area.View(), "", hint}
-	if m.err != nil {
-		body = append(body, m.st.statusErr.Render(m.err.Error()))
+func (cm curlModal) view(width, height int) string {
+	title := cm.st.title.Render("Import from curl")
+	hint := cm.st.dim.Render("Ctrl+S import · Esc cancel")
+	if cm.fromClip {
+		hint = cm.st.statusOK.Render("✓ curl pasted from clipboard") + cm.st.dim.Render("  ·  Ctrl+S import · Esc cancel")
 	}
-	box := m.st.modal.Render(lipgloss.JoinVertical(lipgloss.Left, body...))
+	body := []string{title, "", cm.area.View(), "", hint}
+	if cm.err != nil {
+		body = append(body, cm.st.statusErr.Render(cm.err.Error()))
+	}
+	box := cm.st.modal.Render(lipgloss.JoinVertical(lipgloss.Left, body...))
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }
 
@@ -106,131 +133,132 @@ func newEnvModal(st styles, envs []*model.Environment, active int) envModal {
 	}
 }
 
-func (m *envModal) rows() int { return len(m.envs) + 1 }
+func (em envModal) rows() int { return len(em.envs) + 1 }
 
-func (m *envModal) update(msg tea.Msg) (tea.Cmd, envAction) {
+func updateEnvModal(em envModal, msg tea.Msg) (envModal, tea.Cmd, envAction) {
 	km, ok := msg.(tea.KeyMsg)
 	if !ok {
-		return nil, envAction{}
+		return em, nil, envAction{}
 	}
 
 	switch {
-	case m.naming:
-		return m.updateNaming(km)
-	case m.editing:
-		return m.updateEditing(km)
+	case em.naming:
+		return updateEnvNaming(em, km)
+	case em.editing:
+		return updateEnvEditing(em, km)
 	default:
-		return m.updateList(km)
+		return updateEnvList(em, km)
 	}
 }
 
-func (m *envModal) updateList(km tea.KeyMsg) (tea.Cmd, envAction) {
+func updateEnvList(em envModal, km tea.KeyMsg) (envModal, tea.Cmd, envAction) {
 	switch km.String() {
-	case "esc", "f3":
-		return nil, envAction{close: true}
+	case "esc":
+		return em, nil, envAction{close: true}
 	case "up", "k":
-		if m.cursor > 0 {
-			m.cursor--
+		if em.cursor > 0 {
+			em.cursor--
 		}
 	case "down", "j":
-		if m.cursor < m.rows()-1 {
-			m.cursor++
+		if em.cursor < em.rows()-1 {
+			em.cursor++
 		}
 	case "enter":
-		return nil, envAction{close: true, activateSet: true, activeIdx: m.cursor - 1}
+		return em, nil, envAction{close: true, activateSet: true, activeIdx: em.cursor - 1}
 	case "e":
-		if m.cursor > 0 {
-			m.startEditing()
+		if em.cursor > 0 {
+			em = startEnvEditing(em)
 		}
 	case "n":
-		m.naming = true
-		return m.name.Focus(), envAction{}
+		em.naming = true
+		return em, em.name.Focus(), envAction{}
 	}
-	return nil, envAction{}
+	return em, nil, envAction{}
 }
 
-func (m *envModal) startEditing() {
-	env := m.envs[m.cursor-1]
-	m.vars.SetValue(varsToText(env.Vars))
-	m.editing = true
-	m.vars.Focus()
+func startEnvEditing(em envModal) envModal {
+	env := em.envs[em.cursor-1]
+	em.vars.SetValue(varsToText(env.Vars))
+	em.editing = true
+	em.vars.Focus()
+	return em
 }
 
-func (m *envModal) updateEditing(km tea.KeyMsg) (tea.Cmd, envAction) {
+func updateEnvEditing(em envModal, km tea.KeyMsg) (envModal, tea.Cmd, envAction) {
 	switch km.String() {
 	case "esc":
-		m.editing = false
-		m.vars.Blur()
-		return nil, envAction{}
+		em.editing = false
+		em.vars.Blur()
+		return em, nil, envAction{}
 	case "ctrl+s":
-		env := m.envs[m.cursor-1]
-		env.Vars = textToVars(m.vars.Value())
-		m.editing = false
-		m.vars.Blur()
-		return nil, envAction{changed: true}
+		env := em.envs[em.cursor-1]
+		env.Vars = textToVars(em.vars.Value())
+		em.editing = false
+		em.vars.Blur()
+		return em, nil, envAction{changed: true}
 	}
 	var cmd tea.Cmd
-	m.vars, cmd = m.vars.Update(km)
-	return cmd, envAction{}
+	em.vars, cmd = em.vars.Update(km)
+	return em, cmd, envAction{}
 }
 
-func (m *envModal) updateNaming(km tea.KeyMsg) (tea.Cmd, envAction) {
+func updateEnvNaming(em envModal, km tea.KeyMsg) (envModal, tea.Cmd, envAction) {
 	switch km.String() {
 	case "esc":
-		m.naming = false
-		m.name.Blur()
-		m.name.SetValue("")
-		return nil, envAction{}
+		em.naming = false
+		em.name.Blur()
+		em.name.SetValue("")
+		return em, nil, envAction{}
 	case "enter":
-		name := strings.TrimSpace(m.name.Value())
+		name := strings.TrimSpace(em.name.Value())
 		if name != "" {
-			m.envs = append(m.envs, model.NewEnvironment(name))
-			m.cursor = len(m.envs)
+			em.envs = append(em.envs, model.NewEnvironment(name))
+			em.cursor = len(em.envs)
 		}
-		m.naming = false
-		m.name.Blur()
-		m.name.SetValue("")
-		return nil, envAction{changed: true}
+		em.naming = false
+		em.name.Blur()
+		em.name.SetValue("")
+		return em, nil, envAction{changed: true}
 	}
 	var cmd tea.Cmd
-	m.name, cmd = m.name.Update(km)
-	return cmd, envAction{}
+	em.name, cmd = em.name.Update(km)
+	return em, cmd, envAction{}
 }
 
-func (m *envModal) view(width, height int) string {
+func (em envModal) view(width, height int) string {
 	var lines []string
-	lines = append(lines, m.st.title.Render("Environments"))
+	lines = append(lines, em.st.title.Render("Environments"))
 	lines = append(lines, "")
 
-	lines = append(lines, m.row(0, "None", m.active == -1))
-	for i, e := range m.envs {
+	lines = append(lines, em.row(0, "None", em.active == -1))
+	for i, e := range em.envs {
 		label := fmt.Sprintf("%s  (%d vars)", e.Name, len(e.Vars))
-		lines = append(lines, m.row(i+1, label, m.active == i))
+		lines = append(lines, em.row(i+1, label, em.active == i))
 	}
 	lines = append(lines, "")
 
 	switch {
-	case m.naming:
-		lines = append(lines, m.st.dim.Render("New environment:"), m.name.View())
-	case m.editing:
+	case em.naming:
+		lines = append(lines, em.st.dim.Render("New environment:"), em.name.View())
+	case em.editing:
 		lines = append(lines,
-			m.st.dim.Render("Edit vars (key=value per line) · Ctrl+S save · Esc back"),
-			m.vars.View())
+			em.st.dim.Render("Edit vars (key=value per line) · Ctrl+S save · Esc back"),
+			em.vars.View())
 	default:
-		lines = append(lines, m.st.dim.Render("↑↓ move · Enter activate · e edit · n new · Esc close"))
+		lines = append(lines, em.st.dim.Render("↑↓ move · Enter activate · e edit · n new · Esc close"))
 	}
 
-	box := m.st.modal.Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
+	box := em.st.modal.Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }
 
-func (m *envModal) row(idx int, label string, active bool) string {
+func (em envModal) row(idx int, label string, active bool) string {
 	marker := "  "
 	if active {
-		marker = m.st.statusOK.Render("● ")
+		marker = em.st.statusOK.Render("● ")
 	}
-	if idx == m.cursor {
-		return m.st.selected.Render("▸ " + marker + label)
+	if idx == em.cursor {
+		return em.st.selected.Render("▸ " + marker + label)
 	}
 	return "  " + marker + label
 }

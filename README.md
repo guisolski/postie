@@ -60,20 +60,50 @@ Layout:
 
 ## Keybindings
 
-| Key            | Action                                   |
-| -------------- | ---------------------------------------- |
-| `Tab` / `S-Tab`| Cycle focus between panes/fields         |
-| `F5` / `C-g`   | Send the current request                 |
-| `Ctrl+S`       | Save request to a collection             |
-| `F2`           | Import a request from a curl command     |
-| `F3`           | Open the environment manager             |
-| `F4`           | New request                              |
-| `F1`           | Toggle help                              |
-| `Ctrl+C`       | Quit                                     |
+The bottom bar always shows the shortcuts for the focused pane; `?` opens the
+full reference.
+
+### Global
+
+| Key             | Action                                   |
+| --------------- | ---------------------------------------- |
+| `Tab` / `S-Tab` | Cycle focus between panes/fields         |
+| `Ctrl+R`        | Send the current request                 |
+| `Ctrl+S`        | Save request to a collection             |
+| `Ctrl+N`        | New request                              |
+| `Ctrl+O`        | Import a request from a curl command (auto-fills from the clipboard) |
+| `Ctrl+E`        | Open the environment manager             |
+| `?`             | Toggle full help (sidebar/response panes) |
+| `Ctrl+C`        | Quit                                     |
+
+### Sidebar (collections)
+
+| Key             | Action                                   |
+| --------------- | ---------------------------------------- |
+| `↑`/`↓` `j`/`k` | Move                                     |
+| `Enter`         | Load request / expand-collapse collection |
+| `Space` `←`/`→` | Collapse / expand collection             |
+| `d`             | Delete request (with confirmation)       |
+| `r`             | Rename request                           |
+| `c`             | New collection                           |
+
+### Response (JSON explorer)
+
+| Key             | Action                                   |
+| --------------- | ---------------------------------------- |
+| `j`/`k` `l`/`h` | Navigate / expand / collapse JSON tree   |
+| `t`             | Toggle Body / Headers tabs               |
+| `/`             | Search keys and values                   |
+| `:`             | Live `jq` filter                         |
+| `y` `yy` `Y`    | Copy value / subtree / path              |
+| `r`             | Raw pretty-printed view                  |
+| `g` (double `g` jumps to top) | Miller-columns graph view |
+| `z`             | Zoom the response pane fullscreen        |
 
 Within the request editor, focus moves through **method → URL → Params → Headers →
 Body → Auth**. On the **method** field use `↑`/`↓` to change the verb. On the **Body**
-and **Auth** tabs press `Ctrl+T` to cycle the body/auth type.
+and **Auth** tabs press `Ctrl+T` to cycle the body/auth type. After a send, focus
+jumps to the response pane so the JSON explorer keys work immediately.
 
 ### Editor formats
 
@@ -84,7 +114,7 @@ and **Auth** tabs press `Ctrl+T` to cycle the body/auth type.
 
 ## Environments
 
-Press `F3` to manage environments:
+Press `Ctrl+E` to manage environments:
 
 - `↑`/`↓` to move, `Enter` to activate (or pick **None**)
 - `e` to edit the highlighted environment's variables (`key=value` per line)
